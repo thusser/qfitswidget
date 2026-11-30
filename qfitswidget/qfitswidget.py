@@ -34,14 +34,12 @@ log = logging.getLogger(__name__)
 
 # OpenCV conversion codes for the BAYERPAT/COLORTYP values, i.e. the colours of the first two pixels of the first
 # two rows of the data array. OpenCV names its codes after the second row (second and third pixel) instead, hence
-# the shift: RGGB data needs COLOR_BayerBG2BGR.
+# the shift: RGGB data needs COLOR_BayerBG2RGB. The result is RGB, not OpenCV's usual BGR, since it goes to matplotlib.
 BAYER_CODES = {
-    "RGGB": cv2.COLOR_BayerBG2BGR,
-    "BGGR": cv2.COLOR_BayerRG2BGR,
-    "GRBG": cv2.COLOR_BayerGB2BGR,
-    # kept as before 1.2.4: by OpenCV's naming, GBRG would be COLOR_BayerGR2BGR, so this may swap red and blue,
-    # unless the camera writing GBRG counts its rows from the other end. Not verified yet.
-    "GBRG": cv2.COLOR_BayerGB2BGR,
+    "RGGB": cv2.COLOR_BayerBG2RGB,
+    "BGGR": cv2.COLOR_BayerRG2RGB,
+    "GRBG": cv2.COLOR_BayerGB2RGB,
+    "GBRG": cv2.COLOR_BayerGR2RGB,  # same value as COLOR_BayerGB2BGR, which was used before 1.2.4
 }
 
 plt.style.use("dark_background")

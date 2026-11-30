@@ -1,11 +1,13 @@
 import logging
 
+import cv2  # type: ignore
 import numpy as np
 import pytest
 from astropy.io import fits
 from pytestqt.qtbot import QtBot
 
 from qfitswidget import QFitsWidget
+from qfitswidget.qfitswidget import BAYER_CODES
 
 
 def _hdu(dtype: str = "uint16") -> fits.PrimaryHDU:
@@ -73,16 +75,21 @@ def _mosaic(pattern: str, r: int = 1000, g: int = 2000, b: int = 3000) -> np.nda
     return arr
 
 
-@pytest.mark.parametrize("pattern", ["RGGB", "BGGR", "GRBG", "rggb "])
+@pytest.mark.parametrize("pattern", ["RGGB", "BGGR", "GRBG", "GBRG", "rggb "])
 def test_debayer_patterns(pattern: str) -> None:
     widget = QFitsWidget.__new__(QFitsWidget)
-    bgr = widget._debayer(_mosaic(pattern.strip().upper()), pattern)
-    # away from the borders, every pixel must have the mosaic's colours, in BGR order
-    centre = bgr[10:-10, 10:-10]
+    rgb = widget._debayer(_mosaic(pattern.strip().upper()), pattern)
+    # away from the borders, every pixel must have the mosaic's colours, in RGB order for matplotlib
+    centre = rgb[10:-10, 10:-10]
     assert centre.shape[2] == 3
-    assert (centre[..., 0] == 3000).all()
+    assert (centre[..., 0] == 1000).all()
     assert (centre[..., 1] == 2000).all()
-    assert (centre[..., 2] == 1000).all()
+    assert (centre[..., 2] == 3000).all()
+
+
+def test_debayer_gbrg_unchanged() -> None:
+    # GBRG cameras looked right before 1.2.4 with COLOR_BayerGB2BGR, which is the same code
+    assert BAYER_CODES["GBRG"] == cv2.COLOR_BayerGB2BGR
 
 
 def test_debayer_unknown_pattern_shows_raw(caplog: pytest.LogCaptureFixture) -> None:
