@@ -1,4 +1,7 @@
+import logging
+
 import numpy as np
+import pytest
 from astropy.io import fits
 from pytestqt.qtbot import QtBot
 
@@ -57,3 +60,45 @@ def test_uint8_disables_cuts_and_stretch(qtbot: QtBot) -> None:
     assert not widget.controls.comboCuts.isEnabled()
     assert not widget.controls.comboStretch.isEnabled()
     assert widget.controls.comboColormap.isEnabled()
+
+
+def _mosaic(pattern: str, r: int = 1000, g: int = 2000, b: int = 3000) -> np.ndarray:
+    """Bayer mosaic with constant colours, pattern given as the first two rows' first two pixels."""
+    values = {"R": r, "G": g, "B": b}
+    arr = np.zeros((120, 160), dtype=np.uint16)
+    arr[0::2, 0::2] = values[pattern[0]]
+    arr[0::2, 1::2] = values[pattern[1]]
+    arr[1::2, 0::2] = values[pattern[2]]
+    arr[1::2, 1::2] = values[pattern[3]]
+    return arr
+
+
+@pytest.mark.parametrize("pattern", ["RGGB", "BGGR", "GRBG", "rggb "])
+def test_debayer_patterns(pattern: str) -> None:
+    widget = QFitsWidget.__new__(QFitsWidget)
+    bgr = widget._debayer(_mosaic(pattern.strip().upper()), pattern)
+    # away from the borders, every pixel must have the mosaic's colours, in BGR order
+    centre = bgr[10:-10, 10:-10]
+    assert centre.shape[2] == 3
+    assert (centre[..., 0] == 3000).all()
+    assert (centre[..., 1] == 2000).all()
+    assert (centre[..., 2] == 1000).all()
+
+
+def test_debayer_unknown_pattern_shows_raw(caplog: pytest.LogCaptureFixture) -> None:
+    widget = QFitsWidget.__new__(QFitsWidget)
+    arr = _mosaic("RGGB")
+    with caplog.at_level(logging.WARNING):
+        out = widget._debayer(arr, "XYZW")
+    assert out is arr
+    assert "Unknown Bayer pattern" in caplog.text
+
+
+def test_display_rggb(qtbot: QtBot) -> None:
+    widget = QFitsWidget()
+    qtbot.addWidget(widget)
+    hdu = fits.PrimaryHDU(_mosaic("RGGB"))
+    hdu.header["BAYERPAT"] = "RGGB"
+    widget.display(hdu)
+    assert widget.data is not None
+    assert widget.data.ndim == 3
