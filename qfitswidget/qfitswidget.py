@@ -1,4 +1,5 @@
 from __future__ import annotations
+import logging
 import time
 from dataclasses import dataclass
 from enum import Enum
@@ -28,6 +29,20 @@ from qfitswidget.qt.fitswidget_ui import Ui_FitsWidget
 from qfitswidget.navigationtoolbar import NavigationToolbar
 from qfitswidget.norm import FuncNorm
 from qfitswidget.stretchcontrols import StretchControls
+
+log = logging.getLogger(__name__)
+
+# OpenCV conversion codes for the BAYERPAT/COLORTYP values, i.e. the colours of the first two pixels of the first
+# two rows of the data array. OpenCV names its codes after the second row (second and third pixel) instead, hence
+# the shift: RGGB data needs COLOR_BayerBG2BGR.
+BAYER_CODES = {
+    "RGGB": cv2.COLOR_BayerBG2BGR,
+    "BGGR": cv2.COLOR_BayerRG2BGR,
+    "GRBG": cv2.COLOR_BayerGB2BGR,
+    # kept as before 1.2.4: by OpenCV's naming, GBRG would be COLOR_BayerGR2BGR, so this may swap red and blue,
+    # unless the camera writing GBRG counts its rows from the other end. Not verified yet.
+    "GBRG": cv2.COLOR_BayerGB2BGR,
+}
 
 plt.style.use("dark_background")
 
@@ -737,14 +752,12 @@ class QFitsWidget(QtWidgets.QWidget, Ui_FitsWidget):  # type: ignore
         return data
 
     def _debayer(self, arr: npt.NDArray[np.floating[Any]], pattern: str) -> npt.NDArray[np.floating[Any]]:
-        """Debayer an image"""
-
-        # what pattern do we have?
-        if pattern == "GBRG":
-            return cv2.cvtColor(arr, cv2.COLOR_BayerGB2BGR)
-
-        else:
-            raise ValueError("Unknown Bayer pattern.")
+        """Debayer an image. Unknown patterns are logged and the image is shown as it is."""
+        code = BAYER_CODES.get(str(pattern).strip().upper())
+        if code is None:
+            log.warning("Unknown Bayer pattern %r, showing image without debayering.", pattern)
+            return arr
+        return cv2.cvtColor(arr, code)
 
     @property
     def show_overlay(self) -> bool:
