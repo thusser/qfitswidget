@@ -295,6 +295,9 @@ class QFitsWidget(QtWidgets.QWidget, Ui_FitsWidget):  # type: ignore
         self.controls.set_cuts_enabled(not is_int8)
         self.controls.set_stretch_enabled(not is_int8)
         self.controls.set_colormap_enabled(not is_color)
+
+        # a colour bar only makes sense for a colourmap, not for RGB
+        self.labelColorbar.setVisible(not is_color)
         self.checkTrimSec.setEnabled(True)
 
         # draw image
