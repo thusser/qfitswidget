@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Entries for releases before this file existed were generated from commit subjects.
 
+## [1.2.4] - 2026-11-30
+
+- Debayer `RGGB`, `BGGR` and `GRBG` images (`BAYERPAT`/`COLORTYP`), not only `GBRG`. An unknown pattern no
+  longer raises, the image is shown without debayering and a warning is logged. `GBRG` keeps its previous
+  mapping (`COLOR_BayerGB2BGR`), which by OpenCV's naming may swap red and blue; not verified yet.
+
 ## [1.2.0] - 2026-10-04
 
 - Add QImageWidget for raw images, share stretch/cuts controls with QFitsWidget
