@@ -109,3 +109,19 @@ def test_display_rggb(qtbot: QtBot) -> None:
     widget.display(hdu)
     assert widget.data is not None
     assert widget.data.ndim == 3
+
+
+def test_colorbar_hidden_for_rgb_only(qtbot: QtBot) -> None:
+    widget = QFitsWidget()
+    qtbot.addWidget(widget)
+    widget.show()
+
+    # RGB: no colour bar
+    hdu = fits.PrimaryHDU(_mosaic("RGGB"))
+    hdu.header["BAYERPAT"] = "RGGB"
+    widget.display(hdu)
+    assert widget.labelColorbar.isHidden()
+
+    # mono again: colour bar is back
+    widget.display(_hdu())
+    assert not widget.labelColorbar.isHidden()

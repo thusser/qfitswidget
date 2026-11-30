@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Entries for releases before this file existed were generated from commit subjects.
 
+## [1.2.6] - 2026-11-30
+
+- Hide the colour bar for RGB images, it only applies to a colourmap. It's shown again for the next mono image.
+
 ## [1.2.5] - 2026-11-30
 
 - Fix red and blue being swapped for `RGGB`, `BGGR` and `GRBG` images, introduced in 1.2.4: debayering now
