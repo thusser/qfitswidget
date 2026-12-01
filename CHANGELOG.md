@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Entries for releases before this file existed were generated from commit subjects.
 
-## [Unreleased]
+## [1.3.3] - 2026-12-01
 
 - Compute the percentile cuts from a strided subsample of about 250k pixels instead of sorting the whole frame, which blocked the GUI thread for ~0.3s per image on large frames. The "100%" preset now gives the subsample's min/max. Frames without positive pixels no longer raise.
 - Removed: `QFitsWidget.sorted_data`, replaced by `QFitsWidget.cuts_sample` (unsorted).
