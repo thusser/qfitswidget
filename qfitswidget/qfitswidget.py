@@ -481,12 +481,12 @@ class QFitsWidget(QtWidgets.QWidget, Ui_FitsWidget):  # type: ignore
             self.ax.draw_artist(self._image_text)
 
     def _draw_center(self, initial: bool = False) -> None:
-        if initial and self.hdu is not None and self.hdu.header is not None and self.hdu.data is not None:
-            # get center position
+        if initial and self.hdu is not None and self.hdu.header is not None and self.data is not None:
+            # get center position, from the displayed data: the HDU's may be a (3, H, W) colour cube
             if "CRPIX1" in self.hdu.header and "CRPIX2" in self.hdu.header:
                 x, y = self.hdu.header["CRPIX1"], self.hdu.header["CRPIX2"]
             else:
-                x, y = self.hdu.data.shape[1] // 2, self.hdu.data.shape[0] // 2
+                x, y = self.data.shape[1] // 2, self.data.shape[0] // 2
 
             # size
             ms = self._center_mark_size

@@ -9,7 +9,7 @@ from pytestqt.qtbot import QtBot
 
 from qfitswidget import QFitsWidget
 from qfitswidget.norm import FuncNorm
-from qfitswidget.qfitswidget import BAYER_CODES, ProcessMouseHover
+from qfitswidget.qfitswidget import BAYER_CODES, CenterMarkStyle, ProcessMouseHover
 
 
 def _hdu(dtype: str = "uint16") -> fits.PrimaryHDU:
@@ -276,3 +276,21 @@ def test_mono_not_autoscaled(qtbot: QtBot) -> None:
     widget.controls.spinHiCut.setValue(4000)
     widget.controls.stretch = "sqrt"
     assert widget.normalize_data(np.array([1000.0]))[0] == pytest.approx(0.5)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        np.full((120, 160), 10, dtype=np.uint16),
+        np.full((3, 120, 160), 10, dtype=np.uint8),
+        np.full((120, 160, 3), 10, dtype=np.uint8),
+    ],
+    ids=["mono", "rgb-cube", "rgb-last"],
+)
+def test_center_mark_in_image_centre(qtbot: QtBot, data: np.ndarray) -> None:
+    widget = QFitsWidget()
+    qtbot.addWidget(widget)
+    widget.center_mark_style = CenterMarkStyle.CIRCLE
+    widget.display(fits.PrimaryHDU(data))
+    (circle,) = widget._center_artists
+    assert circle.center == (80, 60)
