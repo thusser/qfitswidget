@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Entries for releases before this file existed were generated from commit subjects.
 
-## [Unreleased]
+## [1.3.0] - 2026-12-01
 
 - Image overlays: `set_overlay()`, `remove_overlay()`, `clear_overlays()`, `set_overlay_visible()` and `set_overlay_alpha()` draw 2D data layers on top of the image, with their own colormap, range and opacity. NaN is transparent, the values under the mouse go into the text overlay. Hidden together with the other overlays by `show_overlay`.
 
