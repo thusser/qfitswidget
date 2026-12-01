@@ -47,9 +47,12 @@ class FuncNorm(Normalize):  # type: ignore
             else:
                 mask |= resdat <= 0
             np.copyto(resdat, 1, where=mask)
-            resdat -= self._func(vmin)
-            resdat /= self._func(vmax) - self._func(vmin)
-            result = np.ma.MaskedArray(resdat, mask=mask, copy=False)  # type: ignore
+            fmin, fmax = self._func(vmin), self._func(vmax)
+            scaled = (np.asarray(self._func(resdat)) - fmin) / (fmax - fmin)  # type: ignore[arg-type]
+            if clip:
+                # rounding (e.g. float32 data) can leave values just outside 0..1
+                scaled = np.clip(scaled, 0.0, 1.0)
+            result = np.ma.MaskedArray(scaled, mask=mask, copy=False)  # type: ignore
         if is_scalar:
             result = result[0]
         return result

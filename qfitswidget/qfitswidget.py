@@ -419,8 +419,14 @@ class QFitsWidget(QtWidgets.QWidget, Ui_FitsWidget):  # type: ignore
         if not any([d == 0 for d in self.scaled_data.shape]):
             # plot
             with plt.style.context("dark_background"):
+                # the data are normalized already, so no autoscaling
                 self._image_plot = self.ax.imshow(
-                    self.scaled_data, cmap=None if rgb else self.cmap, interpolation="nearest", origin="lower"
+                    self.scaled_data,
+                    cmap=None if rgb else self.cmap,
+                    vmin=None if rgb else 0.0,
+                    vmax=None if rgb else 1.0,
+                    interpolation="nearest",
+                    origin="lower",
                 )
             self.ax.axis("off")
             self.figure.subplots_adjust(0, 0.005, 1, 1)
@@ -598,9 +604,12 @@ class QFitsWidget(QtWidgets.QWidget, Ui_FitsWidget):  # type: ignore
     def normalize_data(self, data: npt.NDArray[np.floating[Any]]) -> npt.NDArray[np.floating[Any]]:
         if self.norm is None:
             raise ValueError("No normalization available")
-        # for RGB data, we need to normalize manually, since it's not done by imshow
+        # for RGB data, we need to normalize manually, since it's not done by imshow; imshow wants 0..1 and has no
+        # use for masked pixels there. 8-bit RGB is already made for display (cuts and stretch are disabled for it)
         if len(data.shape) == 3:
-            return np.array([self.norm(data[d, :, :]) / 255.0 for d in range(data.shape[0])])
+            if data.dtype == np.uint8:
+                return data / 255.0
+            return np.ma.filled(self.norm(data), 0.0)
         else:
             return self.norm(data)
 

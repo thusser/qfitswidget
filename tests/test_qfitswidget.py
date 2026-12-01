@@ -1,4 +1,5 @@
 import logging
+from typing import Any
 
 import cv2  # type: ignore
 import numpy as np
@@ -7,6 +8,7 @@ from astropy.io import fits
 from pytestqt.qtbot import QtBot
 
 from qfitswidget import QFitsWidget
+from qfitswidget.norm import FuncNorm
 from qfitswidget.qfitswidget import BAYER_CODES, ProcessMouseHover
 
 
@@ -223,3 +225,54 @@ def test_overlay_value_under_mouse(qtbot: QtBot) -> None:
     widget._update_mouse_over(results[0])
     assert widget._image_text is not None
     assert "Clouds: 1.00" in widget._image_text.get_text()
+
+
+@pytest.mark.parametrize("func", [np.sqrt, np.arcsinh])
+def test_funcnorm_applies_function(func: Any) -> None:
+    norm = FuncNorm(func, vmin=1.0, vmax=100.0, clip=True)
+    values = np.asarray(norm(np.array([1.0, 25.0, 100.0, 400.0])))
+    expected = (func(np.array([1.0, 25.0, 100.0, 100.0])) - func(1.0)) / (func(100.0) - func(1.0))
+    np.testing.assert_allclose(values, expected)
+
+
+def test_rgb_uint8_shown_as_is(qtbot: QtBot) -> None:
+    widget = QFitsWidget()
+    qtbot.addWidget(widget)
+    data = np.zeros((3, 120, 160), dtype=np.uint8)
+    data[0] = 200
+    data[1, :60] = 255
+    widget.display(fits.PrimaryHDU(data))
+    assert widget.scaled_data is not None
+    assert widget.scaled_data.shape == (120, 160, 3)
+    np.testing.assert_allclose(widget.scaled_data[0, 0], [200 / 255, 1.0, 0.0])
+
+
+def test_rgb_stretched_to_full_range(qtbot: QtBot) -> None:
+    widget = QFitsWidget()
+    qtbot.addWidget(widget)
+    hdu = fits.PrimaryHDU(_mosaic("RGGB"))
+    hdu.header["BAYERPAT"] = "RGGB"
+    widget.display(hdu)
+    widget.controls.cuts_mode = "100.0%"
+    scaled = widget.scaled_data
+    assert scaled is not None and not np.ma.isMaskedArray(scaled)
+    # cuts are 1000 to 3000: red at the bottom, blue at the top, green between
+    centre = scaled[10:-10, 10:-10]
+    assert centre[..., 0].max() == pytest.approx(0.0)
+    assert centre[..., 2].min() == pytest.approx(1.0)
+    assert 0.2 < centre[..., 1].mean() < 0.8
+
+
+def test_mono_not_autoscaled(qtbot: QtBot) -> None:
+    widget = QFitsWidget()
+    qtbot.addWidget(widget)
+    widget.display(_hdu())
+    assert widget._image_plot is not None
+    assert widget._image_plot.get_clim() == (0.0, 1.0)
+
+    # sqrt: the middle of the cut range is brighter than linear
+    widget.controls.cuts_mode = "Custom"
+    widget.controls.spinLoCut.setValue(0)
+    widget.controls.spinHiCut.setValue(4000)
+    widget.controls.stretch = "sqrt"
+    assert widget.normalize_data(np.array([1000.0]))[0] == pytest.approx(0.5)
