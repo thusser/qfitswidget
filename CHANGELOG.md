@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Entries for releases before this file existed were generated from commit subjects.
 
+## [1.3.1] - 2026-12-01
+
+- Fix colour images showing almost black: RGB data were divided by 255 after normalizing. 8-bit RGB is now shown as it is (cuts and stretch are disabled for it anyway), other RGB data use the cuts and stretch.
+- Fix the sqrt and asinh stretches, which didn't apply the function to the data. Mono images used to look linear with them; they now get the stretch, and the image is no longer autoscaled after normalizing.
+
 ## [1.3.0] - 2026-12-01
 
 - Image overlays: `set_overlay()`, `remove_overlay()`, `clear_overlays()`, `set_overlay_visible()` and `set_overlay_alpha()` draw 2D data layers on top of the image, with their own colormap, range and opacity. NaN is transparent, the values under the mouse go into the text overlay. Hidden together with the other overlays by `show_overlay`.
