@@ -31,6 +31,29 @@ def test_display_and_presets(qtbot: QtBot) -> None:
     assert widget.controls.spinLoCut.isHidden()
 
 
+def test_cuts_from_subsample_of_large_frame(qtbot: QtBot) -> None:
+    # large frames are subsampled for the cuts, which must still match the full frame's percentiles
+    widget = QFitsWidget()
+    qtbot.addWidget(widget)
+    data = np.random.default_rng(2).normal(1000.0, 100.0, (2000, 2000)).astype("float32")
+    widget.display(fits.PrimaryHDU(data))
+    assert widget.cuts_sample is not None and widget.cuts_sample.size < data.size
+
+    widget.controls.cuts_mode = "95.0%"
+    lo, hi = np.percentile(data, [5.0, 95.0])
+    assert widget.controls.cut_lo == pytest.approx(lo, abs=5.0)
+    assert widget.controls.cut_hi == pytest.approx(hi, abs=5.0)
+
+
+def test_cuts_without_positive_pixels(qtbot: QtBot) -> None:
+    # no positive pixel to compute cuts from: keep drawing instead of failing
+    widget = QFitsWidget()
+    qtbot.addWidget(widget)
+    widget.display(fits.PrimaryHDU(np.full((50, 50), -1.0, dtype="float32")))
+    assert widget.cuts_sample is not None and widget.cuts_sample.size == 0
+    assert widget.scaled_data is not None
+
+
 def test_custom_cuts_redraw(qtbot: QtBot) -> None:
     widget = QFitsWidget()
     qtbot.addWidget(widget)

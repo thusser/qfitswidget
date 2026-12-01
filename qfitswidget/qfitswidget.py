@@ -32,6 +32,9 @@ from qfitswidget.stretchcontrols import StretchControls
 
 log = logging.getLogger(__name__)
 
+# the cuts only need percentiles: a strided subsample of about this many pixels is plenty for display
+_CUTS_SAMPLE_SIZE = 250_000
+
 # OpenCV conversion codes for the BAYERPAT/COLORTYP values, i.e. the colours of the first two pixels of the first
 # two rows of the data array. OpenCV names its codes after the second row (second and third pixel) instead, hence
 # the shift: RGGB data needs COLOR_BayerBG2RGB. The result is RGB, not OpenCV's usual BGR, since it goes to matplotlib.
@@ -184,7 +187,7 @@ class QFitsWidget(QtWidgets.QWidget, Ui_FitsWidget):  # type: ignore
         self.hdu: fits.PrimaryHDU | None = None
         self.data: npt.NDArray[np.floating[Any]] | None = None
         self.trimmed_data: npt.NDArray[np.floating[Any]] | None = None
-        self.sorted_data: npt.NDArray[np.floating[Any]] | None = None
+        self.cuts_sample: npt.NDArray[np.floating[Any]] | None = None
         self.scaled_data: npt.NDArray[np.floating[Any]] | None = None
         self.pixmap = None
         self.cuts = None
@@ -342,12 +345,14 @@ class QFitsWidget(QtWidgets.QWidget, Ui_FitsWidget):  # type: ignore
         # cut trimsec
         self.trimmed_data = self._trimsec(self.hdu, self.data) if self.checkTrimSec.isChecked() else self.data
 
-        # store flattened and sorted pixels
-        self.sorted_data = (
-            np.sort(self.trimmed_data[self.trimmed_data > 0].flatten(), kind="stable")
-            if self.trimmed_data is not None
-            else None
-        )
+        # positive pixels of a strided subsample, for the cuts; sorting the full frame took ~0.3s per image
+        if self.trimmed_data is None:
+            self.cuts_sample = None
+        else:
+            ny, nx = self.trimmed_data.shape[:2]
+            step = max(1, int(np.sqrt(ny * nx / _CUTS_SAMPLE_SIZE)))
+            sample = self.trimmed_data[::step, ::step]
+            self.cuts_sample = sample[sample > 0]
 
         # draw it
         self._draw_image()
@@ -356,7 +361,7 @@ class QFitsWidget(QtWidgets.QWidget, Ui_FitsWidget):  # type: ignore
     @QtCore.Slot(int)  # type: ignore
     @QtCore.Slot(float)  # type: ignore
     def _draw_image(self) -> None:
-        if self.sorted_data is None:
+        if self.trimmed_data is None:
             return
 
         # cuts
@@ -625,14 +630,11 @@ class QFitsWidget(QtWidgets.QWidget, Ui_FitsWidget):  # type: ignore
         # get percentage
         percent = float(preset[:-1])
 
-        # get number of pixels to discard at both ends
-        if self.sorted_data is None:
+        # discard (100 - percent)% of the pixels at both ends
+        if self.cuts_sample is None or self.cuts_sample.size == 0:
             return
-        n = int(len(self.sorted_data) * (1.0 - (percent / 100.0)))
-
-        # get min/max in cut range
-        cut = self.sorted_data[n:-n] if n > 0 else self.sorted_data
-        self.controls.set_cut_values(np.min(cut), np.max(cut))
+        lo, hi = np.percentile(self.cuts_sample, [100.0 - percent, percent])
+        self.controls.set_cut_values(float(lo), float(hi))
 
     def _mouse_moved(self, event: Any) -> None:
         """Called, whenever the mouse is moved.
