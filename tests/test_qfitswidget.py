@@ -7,7 +7,7 @@ from astropy.io import fits
 from pytestqt.qtbot import QtBot
 
 from qfitswidget import QFitsWidget
-from qfitswidget.qfitswidget import BAYER_CODES
+from qfitswidget.qfitswidget import BAYER_CODES, ProcessMouseHover
 
 
 def _hdu(dtype: str = "uint16") -> fits.PrimaryHDU:
@@ -125,3 +125,101 @@ def test_colorbar_hidden_for_rgb_only(qtbot: QtBot) -> None:
     # mono again: colour bar is back
     widget.display(_hdu())
     assert not widget.labelColorbar.isHidden()
+
+
+def _cloud_map() -> np.ndarray:
+    clouds = np.zeros((120, 160))
+    clouds[:, 80:] = 1.0
+    clouds[:10, :] = np.nan
+    return clouds
+
+
+def test_overlay_drawn_on_top(qtbot: QtBot) -> None:
+    widget = QFitsWidget()
+    qtbot.addWidget(widget)
+    widget.display(_hdu())
+    widget.set_overlay("clouds", _cloud_map(), cmap="gray", vmin=0, vmax=1, alpha=0.4)
+
+    # image first, then the overlay, NaN masked so it's transparent
+    images = widget.ax.get_images()
+    assert len(images) == 2
+    assert images[1].get_alpha() == 0.4
+    assert np.ma.is_masked(images[1].get_array())
+    assert images[1].get_clim() == (0, 1)
+
+
+def test_overlay_visibility_alpha_and_removal(qtbot: QtBot) -> None:
+    widget = QFitsWidget()
+    qtbot.addWidget(widget)
+    widget.display(_hdu())
+    widget.set_overlay("clouds", _cloud_map())
+    widget.set_overlay("extinction", _cloud_map() * 2)
+    assert len(widget.ax.get_images()) == 3
+
+    widget.set_overlay_visible("extinction", False)
+    assert len(widget.ax.get_images()) == 2
+    assert list(widget.visible_overlays()) == ["clouds"]
+
+    widget.set_overlay_alpha("clouds", 0.8)
+    assert widget.ax.get_images()[1].get_alpha() == 0.8
+
+    widget.remove_overlay("clouds")
+    widget.remove_overlay("unknown")
+    assert len(widget.ax.get_images()) == 1
+
+    widget.clear_overlays()
+    assert widget.overlays == {}
+
+
+def test_overlay_hidden_with_show_overlay(qtbot: QtBot) -> None:
+    widget = QFitsWidget()
+    qtbot.addWidget(widget)
+    widget.display(_hdu())
+    widget.set_overlay("clouds", _cloud_map())
+    widget.show_overlay = False
+    assert len(widget.ax.get_images()) == 1
+
+
+def test_overlay_kept_for_next_image_and_rgb(qtbot: QtBot) -> None:
+    widget = QFitsWidget()
+    qtbot.addWidget(widget)
+
+    # set before the first image, without redraw, then display a colour image
+    widget.set_overlay("clouds", _cloud_map(), redraw=False)
+    hdu = fits.PrimaryHDU(_mosaic("RGGB"))
+    hdu.header["BAYERPAT"] = "RGGB"
+    widget.display(hdu)
+    assert len(widget.ax.get_images()) == 2
+
+
+def test_overlay_wrong_shape_skipped(qtbot: QtBot, caplog: pytest.LogCaptureFixture) -> None:
+    widget = QFitsWidget()
+    qtbot.addWidget(widget)
+    widget.display(_hdu())
+    with caplog.at_level(logging.WARNING):
+        widget.set_overlay("clouds", np.zeros((10, 10)))
+    assert len(widget.ax.get_images()) == 1
+    assert "not drawing it" in caplog.text
+
+    with pytest.raises(ValueError):
+        widget.set_overlay("cube", np.zeros((3, 10, 10)))
+
+
+def test_overlay_value_under_mouse(qtbot: QtBot) -> None:
+    widget = QFitsWidget()
+    qtbot.addWidget(widget)
+    widget.display(_hdu())
+    widget.set_overlay("clouds", _cloud_map(), label="Clouds")
+    widget.set_overlay("hidden", _cloud_map(), visible=False)
+    widget.mouse_pos = (100.0, 50.0)
+
+    results = []
+    task = ProcessMouseHover(widget)
+    task.signals.finished.connect(results.append)
+    task.run()
+    assert results[0].overlay_values == {"Clouds": 1.0}
+
+    # and it's in the text overlay
+    widget._update_mouse_over(results[0])
+    assert widget._image_text is not None
+    assert "Clouds: 1.00" in widget._image_text.get_text()
