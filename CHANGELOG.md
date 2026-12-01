@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Entries for releases before this file existed were generated from commit subjects.
 
+## [Unreleased]
+
+- Fix the centre mark of colour images given as a (3, H, W) cube: it was placed using the cube's first two axes, near the bottom edge.
+
 ## [1.3.1] - 2026-12-01
 
 - Fix colour images showing almost black: RGB data were divided by 255 after normalizing. 8-bit RGB is now shown as it is (cuts and stretch are disabled for it anyway), other RGB data use the cuts and stretch.
