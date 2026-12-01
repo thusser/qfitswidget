@@ -1,7 +1,7 @@
 from __future__ import annotations
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import Callable, Any, Protocol
 import cv2  # type: ignore
@@ -52,6 +52,19 @@ class CenterMarkStyle(Enum):
 
 
 @dataclass
+class ImageOverlay:
+    """A data layer drawn on top of the image, e.g. a cloud map. NaN pixels are transparent."""
+
+    data: npt.NDArray[np.floating[Any]]
+    cmap: str = "viridis"
+    vmin: float | None = None
+    vmax: float | None = None
+    alpha: float = 0.5
+    visible: bool = True
+    label: str = ""
+
+
+@dataclass
 class ProcessMouseHoverResult:
     x: float
     y: float
@@ -59,6 +72,7 @@ class ProcessMouseHoverResult:
     mean: float
     maxi: float
     cut: np.ndarray
+    overlay_values: dict[str, float] = field(default_factory=dict)
 
 
 class ProcessMouseHoverSignals(QtCore.QObject):  # type: ignore
@@ -74,6 +88,7 @@ class ProcessMouseHover(QtCore.QRunnable):  # type: ignore
         self.y = fits_widget.mouse_pos[1]
         self.wcs = fits_widget.wcs
         self.data = fits_widget.data
+        self.overlays = fits_widget.visible_overlays()
 
     def run(self) -> None:
         if self.data is None:
@@ -82,6 +97,13 @@ class ProcessMouseHover(QtCore.QRunnable):  # type: ignore
         # value
         iy, ix = int(self.y), int(self.x)
         value = self.data[iy, ix, :] if len(self.data.shape) == 3 else np.array([self.data[iy, ix]])
+
+        # values of the visible overlays
+        overlay_values = {
+            (o.label or name): float(o.data[iy, ix])
+            for name, o in self.overlays.items()
+            if 0 <= iy < o.data.shape[0] and 0 <= ix < o.data.shape[1]
+        }
 
         # mean / max
         if len(self.data.shape) == 2:
@@ -103,7 +125,15 @@ class ProcessMouseHover(QtCore.QRunnable):  # type: ignore
 
         # emit
         self.signals.finished.emit(
-            ProcessMouseHoverResult(x=self.x, y=self.y, value=value, mean=mean, maxi=maxi, cut=cut_normed)
+            ProcessMouseHoverResult(
+                x=self.x,
+                y=self.y,
+                value=value,
+                mean=mean,
+                maxi=maxi,
+                cut=cut_normed,
+                overlay_values=overlay_values,
+            )
         )
 
         # no idea why, but it's a good idea to sleep a little before we finish
@@ -171,6 +201,7 @@ class QFitsWidget(QtWidgets.QWidget, Ui_FitsWidget):  # type: ignore
         self._center_artists: list[Artist] = []
         self._directions_artists: list[Artist] = []
         self._zoom_artist: Artist | None = None
+        self._overlays: dict[str, ImageOverlay] = {}
 
         # options
         self._show_overlay = True
@@ -394,6 +425,10 @@ class QFitsWidget(QtWidgets.QWidget, Ui_FitsWidget):  # type: ignore
             self.ax.axis("off")
             self.figure.subplots_adjust(0, 0.005, 1, 1)
 
+            # image overlays, drawn with the image, so they are part of the cached background for blitting
+            if self._show_overlay:
+                self._draw_image_overlays()
+
         # draw
         self.canvas.draw()
 
@@ -410,6 +445,23 @@ class QFitsWidget(QtWidgets.QWidget, Ui_FitsWidget):  # type: ignore
 
         # blit image
         self.canvas.blit(self.figure.bbox)
+
+    def _draw_image_overlays(self) -> None:
+        if self.scaled_data is None:
+            return
+        shape = self.scaled_data.shape[:2]
+        for name, overlay in self.visible_overlays().items():
+            if overlay.data.shape != shape:
+                log.warning("Overlay %r has shape %s, image has %s, not drawing it.", name, overlay.data.shape, shape)
+                continue
+            self.ax.imshow(
+                np.ma.masked_invalid(overlay.data),
+                cmap=overlay.cmap,
+                norm=colors.Normalize(vmin=overlay.vmin, vmax=overlay.vmax),
+                alpha=overlay.alpha,
+                interpolation="nearest",
+                origin="lower",
+            )
 
     def _draw_text_overlay(self, text: str, initial: bool = False) -> None:
         if initial:
@@ -688,6 +740,8 @@ class QFitsWidget(QtWidgets.QWidget, Ui_FitsWidget):  # type: ignore
                 val = ", ".join([f"{v:.1f}" for v in result.value])
                 text += f"Pixel value: {val}\n"
                 text += f"Area mean/max: {result.mean:.1f} / {result.maxi:.1f}\n"
+                for label, v in result.overlay_values.items():
+                    text += f"{label}: {v:.2f}\n"
                 self._draw_text_overlay(text)
 
             if self._center_mark_visible:
@@ -850,6 +904,68 @@ class QFitsWidget(QtWidgets.QWidget, Ui_FitsWidget):  # type: ignore
         self._zoom_visible = visible
         self._draw_image()
 
+    def set_overlay(
+        self,
+        name: str,
+        data: npt.NDArray[np.floating[Any]],
+        cmap: str = "viridis",
+        vmin: float | None = None,
+        vmax: float | None = None,
+        alpha: float = 0.5,
+        visible: bool = True,
+        label: str = "",
+        redraw: bool = True,
+    ) -> None:
+        """Add or replace an image overlay, a data layer drawn on top of the image.
+
+        Args:
+            name: Name of the overlay.
+            data: 2D array in the orientation of the HDU's data, same height and width. NaN is transparent.
+            cmap: Name of the matplotlib colormap.
+            vmin: Value mapped to the lower end of the colormap, minimum of the data if None.
+            vmax: Value mapped to the upper end of the colormap, maximum of the data if None.
+            alpha: Opacity, 0 to 1.
+            visible: Whether the overlay is drawn.
+            label: Shown in front of the overlay's value under the mouse, name if empty.
+            redraw: Redraw now. Set it to False when setting several overlays before calling display().
+        """
+        if data.ndim != 2:
+            raise ValueError("Overlays must be 2D.")
+        self._overlays[name] = ImageOverlay(
+            data=data, cmap=cmap, vmin=vmin, vmax=vmax, alpha=alpha, visible=visible, label=label
+        )
+        if redraw:
+            self._draw_image()
+
+    def remove_overlay(self, name: str, redraw: bool = True) -> None:
+        """Remove an image overlay, if it exists."""
+        if self._overlays.pop(name, None) is not None and redraw:
+            self._draw_image()
+
+    def clear_overlays(self, redraw: bool = True) -> None:
+        """Remove all image overlays."""
+        self._overlays.clear()
+        if redraw:
+            self._draw_image()
+
+    def set_overlay_visible(self, name: str, visible: bool) -> None:
+        """Show or hide an image overlay."""
+        self._overlays[name].visible = visible
+        self._draw_image()
+
+    def set_overlay_alpha(self, name: str, alpha: float) -> None:
+        """Change the opacity of an image overlay."""
+        self._overlays[name].alpha = alpha
+        self._draw_image()
+
+    @property
+    def overlays(self) -> dict[str, ImageOverlay]:
+        """The image overlays by name. Change them with the set_overlay* methods, so the image is redrawn."""
+        return dict(self._overlays)
+
+    def visible_overlays(self) -> dict[str, ImageOverlay]:
+        return {name: o for name, o in self._overlays.items() if o.visible}
+
     def set_menu(self, entries: list[MenuEntry]) -> None:
         self._menu_entries = entries
 
@@ -857,4 +973,4 @@ class QFitsWidget(QtWidgets.QWidget, Ui_FitsWidget):  # type: ignore
         self._menu_entries.clear()
 
 
-__all__ = ["QFitsWidget", "MenuAction", "MenuHeader", "MenuSeparator"]
+__all__ = ["QFitsWidget", "MenuAction", "MenuHeader", "MenuSeparator", "ImageOverlay"]

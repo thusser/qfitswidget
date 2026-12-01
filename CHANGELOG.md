@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Entries for releases before this file existed were generated from commit subjects.
 
+## [Unreleased]
+
+- Image overlays: `set_overlay()`, `remove_overlay()`, `clear_overlays()`, `set_overlay_visible()` and `set_overlay_alpha()` draw 2D data layers on top of the image, with their own colormap, range and opacity. NaN is transparent, the values under the mouse go into the text overlay. Hidden together with the other overlays by `show_overlay`.
+
 ## [1.2.6] - 2026-11-30
 
 - Hide the colour bar for RGB images, it only applies to a colourmap. It's shown again for the next mono image.
