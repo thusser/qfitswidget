@@ -1,15 +1,18 @@
 import logging
+import warnings
 from typing import Any
 
 import cv2  # type: ignore
 import numpy as np
 import pytest
+import astropy.units as u
+from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from pytestqt.qtbot import QtBot
 
-from qfitswidget import QFitsWidget
+from qfitswidget import MenuAction, MenuHeader, QFitsWidget
 from qfitswidget.norm import FuncNorm
-from qfitswidget.qfitswidget import BAYER_CODES, CenterMarkStyle, ProcessMouseHover
+from qfitswidget.qfitswidget import BAYER_CODES, CenterMarkStyle, ProcessMouseHover, ProcessMouseHoverResult
 
 
 def _hdu(dtype: str = "uint16") -> fits.PrimaryHDU:
@@ -317,3 +320,87 @@ def test_center_mark_in_image_centre(qtbot: QtBot, data: np.ndarray) -> None:
     widget.display(fits.PrimaryHDU(data))
     (circle,) = widget._center_artists
     assert circle.center == (80, 60)
+
+
+def _hdu_with_wcs() -> fits.PrimaryHDU:
+    # SIN projection with a 1.5 deg pixel: pixel (100, 50) maps inside the image, pixel (159, 119)
+    # maps outside the valid projection domain and gives NaN coordinates
+    hdu = _hdu()
+    hdu.header["CTYPE1"] = "RA---SIN"
+    hdu.header["CTYPE2"] = "DEC--SIN"
+    hdu.header["CRPIX1"] = 80.0
+    hdu.header["CRPIX2"] = 60.0
+    hdu.header["CRVAL1"] = 180.0
+    hdu.header["CRVAL2"] = 0.0
+    hdu.header["CDELT1"] = -1.5
+    hdu.header["CDELT2"] = 1.5
+    return hdu
+
+
+def test_mouse_moved_drops_non_finite_wcs(qtbot: QtBot) -> None:
+    widget = QFitsWidget()
+    qtbot.addWidget(widget)
+    widget.display(_hdu_with_wcs())
+
+    class Event:
+        def __init__(self, x: float, y: float) -> None:
+            self.xdata = x
+            self.ydata = y
+            self.inaxes = widget.ax
+
+    widget._mouse_moved(Event(100.0, 50.0))
+    widget.mouse_over_thread_pool.waitForDone(2000)
+    assert widget.mouse_pos_wcs is not None
+    assert np.isfinite(widget.mouse_pos_wcs.ra.deg)
+
+    widget._mouse_moved(Event(159.0, 119.0))
+    widget.mouse_over_thread_pool.waitForDone(2000)
+    assert widget.mouse_pos_wcs is None
+
+
+def test_format_template_handles_missing_or_non_finite_wcs(qtbot: QtBot) -> None:
+    widget = QFitsWidget()
+    qtbot.addWidget(widget)
+
+    def callback(pixel: Any, wcs: Any) -> None:
+        pass
+
+    widget.set_menu([MenuHeader("RA: {{wcs.ra|hms}}, Dec: {{wcs.dec|dms}}"), MenuAction("go", callback)])  # type: ignore[arg-type]
+    entry = widget._menu_entries[0]
+    assert isinstance(entry, MenuHeader)
+    template = entry.text
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        widget.mouse_pos_wcs = None
+        assert widget._format_template(template) == "RA: --, Dec: --"
+        widget.mouse_pos_wcs = SkyCoord(ra=np.nan * u.deg, dec=np.nan * u.deg)
+        assert widget._format_template(template) == "RA: --, Dec: --"
+        # a finite value can still trip astropy's sexagesimal formatter under warnings-as-errors
+        widget.mouse_pos_wcs = SkyCoord(ra=180.0 * u.deg, dec=0.0 * u.deg)
+        assert widget._format_template(template) == "RA: --, Dec: +00:00:00.0"
+
+    # with normal warning filters an ordinary position still formats
+    widget.mouse_pos_wcs = SkyCoord(ra=10.0 * u.deg, dec=20.0 * u.deg)
+    assert widget._format_template(template) == "RA: 00:40:00.0, Dec: +20:00:00.0"
+
+
+def test_mouse_over_without_finite_wcs_omits_wcs_line(qtbot: QtBot) -> None:
+    widget = QFitsWidget()
+    qtbot.addWidget(widget)
+    widget.display(_hdu_with_wcs())
+    widget.mouse_pos = (100.0, 50.0)
+    widget.mouse_pos_wcs = SkyCoord(ra=np.nan * u.deg, dec=np.nan * u.deg)
+
+    results: list[ProcessMouseHoverResult] = []
+    task = ProcessMouseHover(widget)
+    task.signals.finished.connect(results.append)
+    task.run()
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        widget._update_mouse_over(results[0])
+    assert widget._image_text is not None
+    text = widget._image_text.get_text()
+    assert "X/Y: 100.0 / 50.0" in text
+    assert "RA/Dec" not in text
