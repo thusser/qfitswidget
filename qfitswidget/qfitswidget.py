@@ -655,7 +655,13 @@ class QFitsWidget(QtWidgets.QWidget, Ui_FitsWidget):  # type: ignore
 
         # convert to RA/Dec and store it
         try:
-            self.mouse_pos_wcs = pixel_to_skycoord(x, y, self.wcs)
+            coord = pixel_to_skycoord(x, y, self.wcs)
+            # pixels that the WCS cannot map yield NaN/inf coordinates; drop them like a missing WCS so
+            # the mouse-over overlay and the menu template filters never format a non-finite angle
+            if np.all(np.isfinite(coord.data.lon)) and np.all(np.isfinite(coord.data.lat)):
+                self.mouse_pos_wcs = coord
+            else:
+                self.mouse_pos_wcs = None
         except (ValueError, AttributeError):
             self.mouse_pos_wcs = None
 
@@ -665,10 +671,21 @@ class QFitsWidget(QtWidgets.QWidget, Ui_FitsWidget):  # type: ignore
         self.mouse_over_thread_pool.tryStart(t)
 
     def _format_template(self, template: str) -> str:
+        def format_angle(value: Any, **kwargs: Any) -> str:
+            # the WCS position can be missing or non-finite (pixel outside the projection domain), and
+            # Angle.to_string() can also raise "invalid value encountered in do_format" on ordinary finite
+            # values when warnings are errors; show "--" instead of raising
+            try:
+                if not bool(np.all(np.isfinite(value.value))):
+                    return "--"
+                return str(value.to_string(**kwargs))
+            except Exception:
+                return "--"
+
         environment = jinja2.Environment()
-        environment.filters["hms"] = lambda value: value.to_string(unit=u.hourangle, sep=":", pad=True, precision=1)
-        environment.filters["dms"] = lambda value: value.to_string(
-            unit=u.degree, sep=":", pad=True, alwayssign=True, precision=1
+        environment.filters["hms"] = lambda value: format_angle(value, unit=u.hourangle, sep=":", pad=True, precision=1)
+        environment.filters["dms"] = lambda value: format_angle(
+            value, unit=u.degree, sep=":", pad=True, alwayssign=True, precision=1
         )
         tpl = environment.from_string(template)
         return tpl.render(pixel=self.mouse_pos, wcs=self.mouse_pos_wcs)
