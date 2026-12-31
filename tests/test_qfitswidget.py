@@ -1,7 +1,6 @@
 import logging
 from typing import Any
 
-import cv2  # type: ignore
 import numpy as np
 import pytest
 from astropy.io import fits
@@ -9,7 +8,7 @@ from pytestqt.qtbot import QtBot
 
 from qfitswidget import QFitsWidget
 from qfitswidget.norm import FuncNorm
-from qfitswidget.qfitswidget import BAYER_CODES, CenterMarkStyle, ProcessMouseHover
+from qfitswidget.qfitswidget import CenterMarkStyle, ProcessMouseHover
 
 
 def _hdu(dtype: str = "uint16") -> fits.PrimaryHDU:
@@ -113,8 +112,31 @@ def test_debayer_patterns(pattern: str) -> None:
 
 
 def test_debayer_gbrg_unchanged() -> None:
-    # GBRG cameras looked right before 1.2.4 with COLOR_BayerGB2BGR, which is the same code
-    assert BAYER_CODES["GBRG"] == cv2.COLOR_BayerGB2BGR
+    # Reference from the original COLOR_BayerGB2BGR conversion, including half-up rounding and edges.
+    arr = np.array(
+        [[1, 24, 3, 15, 1], [6, 180, 21, 90, 15], [90, 30, 19, 30, 6], [4, 80, 24, 8, 39], [0, 17, 96, 4, 12]],
+        dtype=np.uint8,
+    )
+    interior = np.array(
+        [
+            [[14, 180, 27], [21, 73, 25], [18, 90, 23]],
+            [[14, 92, 30], [23, 19, 30], [25, 31, 30]],
+            [[14, 80, 24], [24, 51, 20], [32, 8, 17]],
+        ],
+        dtype=np.uint8,
+    )
+    widget = QFitsWidget.__new__(QFitsWidget)
+    rgb = widget._debayer(arr, "GBRG")
+    np.testing.assert_array_equal(rgb, np.pad(interior, ((1, 1), (1, 1), (0, 0)), mode="edge"), strict=True)
+
+
+def test_debayer_full_range_and_small_images() -> None:
+    widget = QFitsWidget.__new__(QFitsWidget)
+    arr = np.full((5, 6), 65535, dtype=np.uint16)
+    assert (widget._debayer(arr, "RGGB") == 65535).all()
+    assert not widget._debayer(arr[:2], "RGGB").any()
+    with pytest.raises(TypeError):
+        widget._debayer(arr.astype(float), "RGGB")
 
 
 def test_debayer_unknown_pattern_shows_raw(caplog: pytest.LogCaptureFixture) -> None:

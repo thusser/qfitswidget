@@ -4,7 +4,6 @@ import time
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Callable, Any, Protocol
-import cv2  # type: ignore
 import jinja2
 import numpy as np
 import numpy.typing as npt
@@ -34,16 +33,6 @@ log = logging.getLogger(__name__)
 
 # the cuts only need percentiles: a strided subsample of about this many pixels is plenty for display
 _CUTS_SAMPLE_SIZE = 250_000
-
-# OpenCV conversion codes for the BAYERPAT/COLORTYP values, i.e. the colours of the first two pixels of the first
-# two rows of the data array. OpenCV names its codes after the second row (second and third pixel) instead, hence
-# the shift: RGGB data needs COLOR_BayerBG2RGB. The result is RGB, not OpenCV's usual BGR, since it goes to matplotlib.
-BAYER_CODES = {
-    "RGGB": cv2.COLOR_BayerBG2RGB,
-    "BGGR": cv2.COLOR_BayerRG2RGB,
-    "GRBG": cv2.COLOR_BayerGB2RGB,
-    "GBRG": cv2.COLOR_BayerGR2RGB,  # same value as COLOR_BayerGB2BGR, which was used before 1.2.4
-}
 
 plt.style.use("dark_background")
 
@@ -817,13 +806,45 @@ class QFitsWidget(QtWidgets.QWidget, Ui_FitsWidget):  # type: ignore
         # return data
         return data
 
-    def _debayer(self, arr: npt.NDArray[np.floating[Any]], pattern: str) -> npt.NDArray[np.floating[Any]]:
-        """Debayer an image. Unknown patterns are logged and the image is shown as it is."""
-        code = BAYER_CODES.get(str(pattern).strip().upper())
-        if code is None:
+    def _debayer(self, arr: npt.NDArray[Any], pattern: str) -> npt.NDArray[Any]:
+        """Interpolate a Bayer mosaic into RGB, preserving the original integer precision."""
+        pattern = str(pattern).strip().upper()
+        if pattern not in ("RGGB", "BGGR", "GRBG", "GBRG"):
             log.warning("Unknown Bayer pattern %r, showing image without debayering.", pattern)
             return arr
-        return cv2.cvtColor(arr, code)
+        if arr.dtype.kind != "u" or arr.dtype.itemsize not in (1, 2):
+            raise TypeError("Bayer images must have uint8 or uint16 samples.")
+
+        rgb = np.zeros((*arr.shape, 3), dtype=arr.dtype)
+        if min(arr.shape) < 3:
+            return rgb
+
+        # Widen before averaging up to four samples. Each window is centred one pixel inside the image.
+        windows = np.lib.stride_tricks.sliding_window_view(arr.astype(np.uint32), (3, 3))
+        for index, colour in enumerate(pattern):
+            row, col = divmod(index, 2)
+            sites = np.s_[1 - row :: 2, 1 - col :: 2]
+            pixels = windows[sites]
+            out = rgb[1:-1, 1:-1][sites]
+            horizontal = pixels[..., 1, 0] + pixels[..., 1, 2]
+            vertical = pixels[..., 0, 1] + pixels[..., 2, 1]
+            if colour == "G":
+                # At a green site the other colour on this row determines the horizontal channel.
+                channel = 0 if pattern[2 * row + 1 - col] == "R" else 2
+                out[..., 1] = pixels[..., 1, 1]
+                out[..., channel] = (horizontal + 1) // 2
+                out[..., 2 - channel] = (vertical + 1) // 2
+            else:
+                channel = 0 if colour == "R" else 2
+                diagonal = pixels[..., 0, 0] + pixels[..., 0, 2] + pixels[..., 2, 0] + pixels[..., 2, 2]
+                out[..., channel] = pixels[..., 1, 1]
+                out[..., 1] = (horizontal + vertical + 2) // 4
+                out[..., 2 - channel] = (diagonal + 2) // 4
+
+        # OpenCV replicated the nearest complete RGB pixel around the border.
+        rgb[[0, -1]] = rgb[[1, -2]]
+        rgb[:, [0, -1]] = rgb[:, [1, -2]]
+        return rgb
 
     @property
     def show_overlay(self) -> bool:
